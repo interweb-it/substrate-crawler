@@ -402,10 +402,14 @@ export class SubstrateCrawler extends EventEmitter {
           dht: kadDHT({
             protocol: kadProtocol(this.chainSpec),
             clientMode: true,
+            // Without this, the query manager blocks all non-self queries until
+            // the initial self-query completes — which may never happen in time
+            // on small parachain networks. See @libp2p/kad-dht query/manager.js.
+            allowQueryWithZeroPeers: true,
           }),
         },
         connectionManager: {
-          maxConnections: 30,
+          maxConnections: 80,
           minConnections: 5,
         },
       });
@@ -715,10 +719,11 @@ export async function probePeerDht(
         dht: kadDHT({
           protocol: kadProtocol(chainSpec),
           clientMode: true,
+          allowQueryWithZeroPeers: true,
         }),
       },
       connectionManager: {
-        maxConnections: 30,
+        maxConnections: 50,
         minConnections: 5,
       },
     });
