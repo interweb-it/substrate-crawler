@@ -1,12 +1,22 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { getApiOrigin } from "./apiOrigin";
 
-const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
+function looksLikeHtml(body: string): boolean {
+  const t = body.trimStart().slice(0, 16).toLowerCase();
+  return t.startsWith("<!doctype html") || t.startsWith("<html");
+}
 
-async function throwIfResNotOk(res: Response) {
+async function throwIfResNotOk(res: Response, requestUrl: string) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
+    if (looksLikeHtml(text)) {
+      throw new Error(
+        `${res.status}: API returned HTML (not JSON). Run \`yarn dev\` on one port, or set VITE_PORT / VITE_API_BASE so /api hits Express (not the SPA).`,
+      );
+    }
     throw new Error(`${res.status}: ${text}`);
   }
+  // Do not gate successful responses on Content-Type — some proxies omit or alter it; wrong routes are rare once same-origin collapse is applied in getApiOrigin().
 }
 
 export async function apiRequest(
@@ -14,13 +24,13 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
 ): Promise<Response> {
-  const res = await fetch(`${API_BASE}${url}`, {
+  const res = await fetch(`${getApiOrigin()}${url}`, {
     method,
     headers: data ? { "Content-Type": "application/json" } : {},
     body: data ? JSON.stringify(data) : undefined,
   });
 
-  await throwIfResNotOk(res);
+  await throwIfResNotOk(res, url);
   return res;
 }
 
@@ -30,13 +40,14 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey.join("/")}`);
+    const path = queryKey.join("/");
+    const res = await fetch(`${getApiOrigin()}${path}`);
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {
       return null;
     }
 
-    await throwIfResNotOk(res);
+    await throwIfResNotOk(res, path);
     return await res.json();
   };
 

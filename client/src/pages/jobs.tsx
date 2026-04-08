@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { wsManager } from "@/lib/ws";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,21 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { CheckCircle, XCircle, Clock, Play, Loader2, Square, Trash2, RefreshCw, Wifi, WifiOff } from "lucide-react";
+import { CheckCircle, XCircle, Clock, Play, Loader2, Square, Trash2, RefreshCw } from "lucide-react";
 import type { CrawlJob } from "@shared/schema";
 
 export default function JobsPage() {
   const { toast } = useToast();
   const [expandedJob, setExpandedJob] = useState<number | null>(null);
   const [liveLogs, setLiveLogs] = useState<Record<number, string[]>>({});
-  // Telemetry status read directly from query data — no separate useState
-  const { data: telemetryStatus } = useQuery<{ running: boolean; chainId: string | null; nodeCount: number } | null>({
-    queryKey: ["/api/telemetry"],
-    queryFn: () => apiRequest("GET", "/api/telemetry").then(r => r.json()),
-    refetchInterval: 5000,
-    initialData: null,
-  });
-
   const { data: jobs, isLoading, refetch } = useQuery<CrawlJob[]>({
     queryKey: ["/api/jobs"],
     queryFn: () => apiRequest("GET", "/api/jobs").then(r => r.json()),
@@ -53,17 +45,6 @@ export default function JobsPage() {
       refetch();
       toast({ title: `Cleared ${data.deleted} job${data.deleted !== 1 ? "s" : ""}` });
     },
-  });
-
-  // Telemetry controls
-  const startTelemetry = useMutation({
-    mutationFn: (chainId: string) => apiRequest("POST", "/api/telemetry/start", { chainId }).then(r => r.json()),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/telemetry"] }),
-  });
-
-  const stopTelemetry = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/telemetry/stop").then(r => r.json()),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/telemetry"] }),
   });
 
   // Live log streaming
@@ -116,69 +97,6 @@ export default function JobsPage() {
           )}
         </div>
       </div>
-
-      {/* Telemetry status card */}
-      {telemetryStatus && (
-        <Card className="border-border/50 bg-card/60">
-          <CardContent className="p-3 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5">
-              {telemetryStatus.running ? (
-                <Wifi className="w-4 h-4 text-green-500" />
-              ) : (
-                <WifiOff className="w-4 h-4 text-muted-foreground/50" />
-              )}
-              <div>
-                <p className="text-xs font-medium">
-                  Telemetry feed —{" "}
-                  {telemetryStatus.running ? (
-                    <span className="text-green-500">
-                      live · {telemetryStatus.chainId} · {telemetryStatus.nodeCount} nodes
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">not running</span>
-                  )}
-                </p>
-                <p className="text-xs text-muted-foreground/50">
-                  {telemetryStatus.running
-                    ? "Continuously correlating node names, validator addresses and peer counts"
-                    : "Start a crawl job to auto-start telemetry, or start manually below"}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {!telemetryStatus.running && (
-                <>
-                  {/* Quick-start for most recently used chain */}
-                  {jobs?.[0]?.chainId && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs"
-                      onClick={() => startTelemetry.mutate(jobs![0].chainId)}
-                      disabled={startTelemetry.isPending}
-                    >
-                      <Play className="w-3 h-3 mr-1 fill-current" />
-                      Start ({jobs?.[0]?.chainId})
-                    </Button>
-                  )}
-                </>
-              )}
-              {telemetryStatus.running && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs border-border/50 text-muted-foreground hover:text-destructive"
-                  onClick={() => stopTelemetry.mutate()}
-                  disabled={stopTelemetry.isPending}
-                >
-                  <Square className="w-3 h-3 mr-1 fill-current" />
-                  Stop
-                </Button>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Job list */}
       {isLoading ? (

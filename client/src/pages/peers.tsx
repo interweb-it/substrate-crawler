@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { wsManager } from "@/lib/ws";
@@ -11,20 +11,30 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import {
   Search, RefreshCw, Globe, CheckCircle, Server, Network, Wifi,
-  ArrowUpDown, ArrowUp, ArrowDown,
+  ArrowUpDown, ArrowUp, ArrowDown, Trash2,
 } from "lucide-react";
 import type { Peer } from "@shared/schema";
 import type { PeerAddress, IpInfo } from "@shared/schema";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type SortField = "lastSeen" | "firstSeen" | "nodeName" | "agentVersion" | "latencyMs" | "telemetryPeers" | "bestBlock" | "chainId";
+type SortField =
+  | "lastSeen"
+  | "firstSeen"
+  | "peerId"
+  | "nodeName"
+  | "agentVersion"
+  | "latencyMs"
+  | "telemetryPeers"
+  | "bestBlock"
+  | "chainId";
 type SortDir = "asc" | "desc";
 
 interface PeersResponse { peers: Peer[]; total: number; }
@@ -37,8 +47,14 @@ interface Chain { id: string; name: string; relayChain?: string; bootNodeCount: 
 import { readHashFilters, writeHashFilters } from "@/lib/hashLocation";
 
 function loadPersistedFilters() { return readHashFilters(); }
-function saveFilters(search: string, chain: string, sort: string, dir: string) {
-  writeHashFilters(search, chain, sort, dir);
+function saveFilters(
+  search: string,
+  chain: string,
+  sort: string,
+  dir: string,
+  hasTelemetry: boolean,
+) {
+  writeHashFilters(search, chain, sort, dir, hasTelemetry);
 }
 
 // ── Sort config ───────────────────────────────────────────────────────────────
@@ -46,6 +62,7 @@ function saveFilters(search: string, chain: string, sort: string, dir: string) {
 const SORT_OPTIONS: { value: SortField; label: string }[] = [
   { value: "lastSeen",       label: "Last seen" },
   { value: "firstSeen",      label: "First seen" },
+  { value: "peerId",         label: "Peer ID" },
   { value: "nodeName",       label: "Node name" },
   { value: "agentVersion",   label: "Client version" },
   { value: "latencyMs",      label: "Latency" },
@@ -57,7 +74,14 @@ const SORT_OPTIONS: { value: SortField; label: string }[] = [
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function ChainBadge({ chainId, name }: { chainId: string; name?: string | null }) {
-  const cls = chainId === "polkadot" ? "chain-polkadot" : chainId === "kusama" ? "chain-kusama" : chainId === "paseo" ? "chain-paseo" : "chain-default";
+  const cls =
+    chainId === "polkadot"
+      ? "chain-polkadot"
+      : chainId === "kusama"
+        ? "chain-kusama"
+        : chainId === "paseo" || chainId === "assethub-paseo"
+          ? "chain-paseo"
+          : "chain-default";
   return <span className={`inline-flex items-center px-2 py-0.5 rounded border text-xs font-medium ${cls}`}>{name || chainId}</span>;
 }
 
@@ -130,12 +154,14 @@ function SortableHeader({
 
 export default function PeersPage() {
   const [activeChain] = useActiveChain();
+  const { toast } = useToast();
 
   // Restore persisted filter/sort state
   const persisted = useMemo(() => loadPersistedFilters(), []);
 
   const [search,      setSearch]      = useState(persisted.search);
   const [chainFilter, setChainFilter] = useState(persisted.chain);
+  const [hasTelemetryOnly, setHasTelemetryOnly] = useState(persisted.hasTelemetry);
   const [sortBy,      setSortBy]      = useState<SortField>(persisted.sort as SortField);
   const [sortDir,     setSortDir]     = useState<SortDir>(persisted.dir as SortDir);
   const [page,        setPage]        = useState(0);
@@ -146,12 +172,12 @@ export default function PeersPage() {
   const [isActivelyCrawling, setIsActivelyCrawling] = useState(false);
 
   // Reset page on filter/sort change
-  useEffect(() => { setPage(0); }, [chainFilter, activeChain, debouncedSearch, sortBy, sortDir]);
+  useEffect(() => { setPage(0); }, [chainFilter, activeChain, debouncedSearch, sortBy, sortDir, hasTelemetryOnly]);
 
   // Persist filters to sessionStorage whenever they change
   useEffect(() => {
-    saveFilters(debouncedSearch, chainFilter, sortBy, sortDir);
-  }, [debouncedSearch, chainFilter, sortBy, sortDir]);
+    saveFilters(debouncedSearch, chainFilter, sortBy, sortDir, hasTelemetryOnly);
+  }, [debouncedSearch, chainFilter, sortBy, sortDir, hasTelemetryOnly]);
 
   const handleSort = useCallback((field: SortField) => {
     if (field === sortBy) {
@@ -179,8 +205,25 @@ export default function PeersPage() {
 
   const effectiveChainId = chainFilter === "active" ? activeChain : chainFilter === "all" ? undefined : chainFilter;
 
+  const clearChainMutation = useMutation({
+    mutationFn: (chainId: string) =>
+      apiRequest("DELETE", `/api/chains/${chainId}/peers`).then((r) => r.json()),
+    onSuccess: (data: { deletedPeers: number }) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/peers"], exact: false });
+      queryClient.invalidateQueries({ queryKey: ["/api/chains"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({
+        title: "Chain data cleared",
+        description: `Removed ${data.deletedPeers} peer${data.deletedPeers !== 1 ? "s" : ""}, DHT edges, dial tests, and address logs.`,
+      });
+    },
+    onError: (e: any) => {
+      toast({ title: "Clear failed", description: e.message, variant: "destructive" });
+    },
+  });
+
   const { data: peersData, isLoading, refetch } = useQuery<PeersResponse>({
-    queryKey: ["/api/peers", effectiveChainId ?? "all", debouncedSearch, page, sortBy, sortDir],
+    queryKey: ["/api/peers", effectiveChainId ?? "all", debouncedSearch, page, sortBy, sortDir, hasTelemetryOnly],
     queryFn: () => {
       const params = new URLSearchParams({
         limit:  String(PAGE_SIZE),
@@ -188,8 +231,9 @@ export default function PeersPage() {
         sortBy,
         sortDir,
       });
-      if (effectiveChainId)  params.set("chainId", effectiveChainId);
-      if (debouncedSearch)   params.set("search",  debouncedSearch);
+      if (effectiveChainId) params.set("chainId", effectiveChainId);
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (hasTelemetryOnly) params.set("hasTelemetry", "1");
       return apiRequest("GET", `/api/peers?${params}`).then(r => r.json());
     },
     placeholderData: (prev) => prev,
@@ -200,7 +244,7 @@ export default function PeersPage() {
   // WS live updates
   useEffect(() => {
     const unsub = wsManager.subscribe((evt) => {
-      if (["peer:discovered","peer:identified","peer:connected","telemetry:node","telemetry:update"].includes(evt.type)) {
+      if (["peer:discovered","peer:identified","peer:connected","peer:address-removed","telemetry:node","telemetry:update"].includes(evt.type)) {
         if (evt.type === "peer:discovered") setIsActivelyCrawling(true);
         const now = Date.now();
         if (now - lastInvalidate.current > 2000) {
@@ -214,6 +258,11 @@ export default function PeersPage() {
         setIsActivelyCrawling(false);
         queryClient.invalidateQueries({ queryKey: ["/api/peers"],  exact: false });
         queryClient.invalidateQueries({ queryKey: ["/api/stats"],  exact: false });
+      }
+      if (evt.type === "peer:deleted" || evt.type === "chain:peers-cleared") {
+        queryClient.invalidateQueries({ queryKey: ["/api/peers"], exact: false });
+        queryClient.invalidateQueries({ queryKey: ["/api/chains"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       }
     });
     return unsub;
@@ -265,6 +314,19 @@ export default function PeersPage() {
               </SelectContent>
             </Select>
 
+            <Select
+              value={hasTelemetryOnly ? "telemetry" : "all"}
+              onValueChange={v => setHasTelemetryOnly(v === "telemetry")}
+            >
+              <SelectTrigger data-testid="select-telemetry" className="w-44 bg-background/50 border-border/50 text-sm h-8">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All peers</SelectItem>
+                <SelectItem value="telemetry">With telemetry</SelectItem>
+              </SelectContent>
+            </Select>
+
             {/* Sort field */}
             <Select value={sortBy} onValueChange={v => { setSortBy(v as SortField); }}>
               <SelectTrigger data-testid="select-sort" className="w-40 bg-background/50 border-border/50 text-sm h-8">
@@ -296,10 +358,38 @@ export default function PeersPage() {
               <RefreshCw className="w-3 h-3 mr-1.5" />Refresh
             </Button>
 
+            {effectiveChainId &&
+              chains?.some((c) => c.id === effectiveChainId) &&
+              effectiveChainId !== "unknown" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 border-border/50 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  disabled={clearChainMutation.isPending}
+                  onClick={() => {
+                    const name = chains?.find((c) => c.id === effectiveChainId)?.name ?? effectiveChainId;
+                    if (
+                      !window.confirm(
+                        `Delete ALL peers, DHT edges, dial tests, and address observation logs for ${name}? This cannot be undone.`,
+                      )
+                    ) {
+                      return;
+                    }
+                    clearChainMutation.mutate(effectiveChainId);
+                  }}
+                  title="Remove all stored data for this network"
+                >
+                  <Trash2 className="w-3 h-3 mr-1.5" />
+                  Clear chain
+                </Button>
+              )}
+
             {/* Active sort label */}
             <div className="ml-auto text-xs text-muted-foreground hidden md:block">
               {SORT_OPTIONS.find(o => o.value === sortBy)?.label}
               {" "}{sortDir === "desc" ? "↓" : "↑"}
+              {hasTelemetryOnly && <span className="ml-2">· telemetry only</span>}
               {chainFilter !== "active" && chainFilter !== "all" && (
                 <span className="ml-2">· {chains?.find(c => c.id === chainFilter)?.name}</span>
               )}
@@ -314,6 +404,7 @@ export default function PeersPage() {
           <div className="flex items-center justify-between">
             <CardTitle className="text-xs font-medium text-muted-foreground">
               {isLoading && !peersData ? "Loading…" : `${total.toLocaleString()} peer${total !== 1 ? "s" : ""}`}
+              {hasTelemetryOnly && <span className="ml-1.5 text-muted-foreground">· with telemetry</span>}
               {debouncedSearch && <span className="ml-1.5 text-primary">· "{debouncedSearch}"</span>}
             </CardTitle>
             {totalPages > 1 && (
@@ -333,7 +424,7 @@ export default function PeersPage() {
               <TableHeader>
                 <TableRow className="border-border/40 hover:bg-transparent">
                   <TableHead className="w-6 pl-4" />
-                  <TableHead className="text-xs text-muted-foreground">Peer ID</TableHead>
+                  <SortableHeader field="peerId" label="Peer ID" current={sortBy} dir={sortDir} onSort={handleSort} />
                   <SortableHeader field="nodeName"       label="Name"      current={sortBy} dir={sortDir} onSort={handleSort} />
                   <SortableHeader field="chainId"        label="Chain"     current={sortBy} dir={sortDir} onSort={handleSort} className="hidden sm:table-cell" />
                   <TableHead className="text-xs text-muted-foreground hidden md:table-cell">Address</TableHead>
@@ -449,12 +540,25 @@ export default function PeersPage() {
                         <Network className="w-8 h-8 opacity-20" />
                         <p className="text-sm">No peers found</p>
                         <p className="text-xs opacity-50">
-                          {debouncedSearch ? "Try a different search term" : "Use the Crawl button to start discovering"}
+                          {debouncedSearch
+                            ? "Try a different search term"
+                            : hasTelemetryOnly
+                              ? 'No peers matched telemetry yet — try "All peers", run a crawl, or start telemetry from the header'
+                              : "Use the Crawl button to start discovering"}
                         </p>
-                        {debouncedSearch && (
-                          <Button size="sm" variant="outline" className="mt-1 h-7 text-xs" onClick={() => setSearch("")}>
-                            Clear search
-                          </Button>
+                        {(debouncedSearch || hasTelemetryOnly) && (
+                          <div className="flex flex-wrap gap-2 justify-center mt-1">
+                            {debouncedSearch && (
+                              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSearch("")}>
+                                Clear search
+                              </Button>
+                            )}
+                            {hasTelemetryOnly && (
+                              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setHasTelemetryOnly(false)}>
+                                Show all peers
+                              </Button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </TableCell>

@@ -130,4 +130,43 @@ sqlite.exec(`
   -- Dial tests: always fetched by peer_id
   CREATE INDEX IF NOT EXISTS idx_dial_tests_peer_id
     ON dial_tests (peer_id, id DESC);
+
+  CREATE TABLE IF NOT EXISTS peer_dht_edges (
+    chain_id TEXT NOT NULL,
+    from_peer_id TEXT NOT NULL,
+    to_peer_id TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (chain_id, from_peer_id, to_peer_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_peer_dht_edges_chain
+    ON peer_dht_edges (chain_id);
+
+  CREATE INDEX IF NOT EXISTS idx_peer_dht_edges_from
+    ON peer_dht_edges (chain_id, from_peer_id);
+
+  CREATE INDEX IF NOT EXISTS idx_peer_dht_edges_to
+    ON peer_dht_edges (chain_id, to_peer_id);
+
+  CREATE TABLE IF NOT EXISTS peer_address_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chain_id TEXT NOT NULL,
+    subject_peer_id TEXT NOT NULL,
+    multiaddr TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    source_peer_id TEXT,
+    valid_multiaddr INTEGER NOT NULL DEFAULT 1,
+    crawl_job_id INTEGER,
+    observed_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_paddr_obs_subject
+    ON peer_address_observations (subject_peer_id, observed_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_paddr_obs_chain
+    ON peer_address_observations (chain_id, observed_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_paddr_obs_source
+    ON peer_address_observations (source_peer_id)
+    WHERE source_peer_id IS NOT NULL;
 `);

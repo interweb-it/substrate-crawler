@@ -226,17 +226,9 @@ export class TelemetryClient extends EventEmitter {
 
     const now = new Date().toISOString();
 
-    // NodeDetails tuple indices (from substrate-telemetry/frontend/src/common/types.ts):
-    // [0] NodeName
-    // [1] NodeImplementation
-    // [2] NodeVersion
-    // [3] Maybe<Address>        ← validator SS58
-    // [4] Maybe<NetworkId>      ← libp2p peer ID (the join key)
-    // [5] OperatingSystem
-    // [6] CpuArchitecture
-    // [7] TargetEnv
-    // [8] undefined
-    // [9] NodeSysInfo
+    // NodeDetails tuple — backend/telemetry_core/src/feed_message.rs (FEED_VERSION 33+):
+    // name, implementation, version, validator, network_id, target_os, target_arch,
+    // target_env, ip, sysinfo, hwbench
     const [
       name,
       impl,
@@ -246,31 +238,41 @@ export class TelemetryClient extends EventEmitter {
       os,
       cpuArch,
       targetEnv,
-      ,
+      _ip,
       sysInfo,
+      _hwbench,
     ] = details;
 
     const peerCount = Array.isArray(stats) ? (stats[0] ?? 0) : 0;
     const txCount   = Array.isArray(stats) ? (stats[1] ?? 0) : 0;
     const bestBlock = Array.isArray(block) ? (block[0] ?? null) : null;
 
-    const existing = this.nodeMap.get(nodeId);
+    const peerIdStr =
+      networkId != null && String(networkId).trim() !== "" ? String(networkId).trim() : null;
+
+    const prev = this.nodeMap.get(nodeId);
+    const incomingName = name != null ? String(name).trim() : "";
+    const incomingImpl = impl != null ? String(impl).trim() : "";
+    const incomingVer = version != null ? String(version).trim() : "";
+    const incomingVal =
+      validator != null && String(validator).trim() !== "" ? String(validator).trim() : null;
+
     const node: TelemetryNodeData = {
       telemetryNodeId:    nodeId,
-      nodeName:           String(name ?? ""),
-      nodeImplementation: String(impl ?? ""),
-      agentVersion:       String(version ?? ""),
-      validatorAddress:   validator ?? null,
-      peerId:             networkId ?? null,
-      operatingSystem:    os ?? null,
-      cpuArchitecture:    cpuArch ?? null,
-      targetEnv:          targetEnv ?? null,
-      sysInfo:            sysInfo ? JSON.stringify(sysInfo) : null,
+      nodeName:           incomingName || prev?.nodeName || "",
+      nodeImplementation: incomingImpl || prev?.nodeImplementation || "",
+      agentVersion:       incomingVer || prev?.agentVersion || "",
+      validatorAddress:   incomingVal ?? prev?.validatorAddress ?? null,
+      peerId:             peerIdStr ?? prev?.peerId ?? null,
+      operatingSystem:    os ?? prev?.operatingSystem ?? null,
+      cpuArchitecture:    cpuArch ?? prev?.cpuArchitecture ?? null,
+      targetEnv:          targetEnv ?? prev?.targetEnv ?? null,
+      sysInfo:            sysInfo ? JSON.stringify(sysInfo) : prev?.sysInfo ?? null,
       telemetryPeers:     peerCount,
       txCount,
-      bestBlock,
+      bestBlock:          bestBlock ?? prev?.bestBlock ?? null,
       genesisHash:        this.genesisHash,
-      telemetryFirstSeen: existing?.telemetryFirstSeen ?? now,
+      telemetryFirstSeen: prev?.telemetryFirstSeen ?? now,
       telemetryLastSeen:  now,
     };
 

@@ -6,8 +6,16 @@ export interface ChainSpec {
   name: string;
   relayChain?: string;
   paraId?: number;
+  /** Substrate `ProtocolId` — legacy Kad name is `/{protocolId}/kad` (see `discovery.rs`) */
   protocolId: string;
   genesisHash: string;
+  /** When set, Substrate uses `/{genesisHex}/{forkId}/kad` instead of `/{genesisHex}/kad` */
+  forkId?: string;
+  /**
+   * Use this exact Kad stream protocol (overrides genesis/forkId computation).
+   * Only needed if you must match a non-standard deployment; default follows Substrate.
+   */
+  kadDhtProtocolOverride?: string;
   bootNodes: string[];
   properties: {
     tokenSymbol: string;
@@ -16,9 +24,24 @@ export interface ChainSpec {
   };
 }
 
-/** Returns the genesis-hash-prefixed Kademlia DHT protocol — verified from live node identify */
+/**
+ * Primary Kademlia protocol name — matches `kademlia_protocol_name` in Substrate `discovery.rs`
+ * (lowercase hex, no `0x` prefix).
+ */
 export function kadProtocol(spec: ChainSpec): string {
-  return `/${spec.genesisHash.replace(/^0x/, "")}/kad`;
+  if (spec.kadDhtProtocolOverride) {
+    return spec.kadDhtProtocolOverride;
+  }
+  const hex = spec.genesisHash.replace(/^0x/i, "").toLowerCase();
+  if (spec.forkId && spec.forkId.length > 0) {
+    return `/${hex}/${spec.forkId}/kad`;
+  }
+  return `/${hex}/kad`;
+}
+
+/** Legacy fallback name — `legacy_kademlia_protocol_name` in Substrate */
+export function legacyKadProtocol(spec: ChainSpec): string {
+  return `/${spec.protocolId}/kad`;
 }
 
 export const CHAIN_SPECS: Record<string, ChainSpec> = {
@@ -83,11 +106,12 @@ export const CHAIN_SPECS: Record<string, ChainSpec> = {
     ],
   },
 
-  // Paseo — genesis hash verified from live node protocol strings
+  // Paseo — same Kad scheme as other relay chains: `/{genesis}/kad` + legacy `/{protocolId}/kad`
+  // Official chain spec uses protocolId "pas" (not "paseo"): polkadot-sdk chain-specs/paseo.json
   paseo: {
     id: "paseo",
     name: "Paseo Testnet",
-    protocolId: "paseo",
+    protocolId: "pas",
     genesisHash: "0x77afd6190f1554ad45fd0d31aee62aacc33c6db0ea801129acb813f913e0764f",
     properties: { tokenSymbol: "PAS", tokenDecimals: 10, ss58Format: 0 },
     bootNodes: [
@@ -99,8 +123,8 @@ export const CHAIN_SPECS: Record<string, ChainSpec> = {
     ],
   },
 
-  "polkadot-asset-hub": {
-    id: "polkadot-asset-hub",
+  "assethub-polkadot": {
+    id: "assethub-polkadot",
     name: "Polkadot Asset Hub",
     relayChain: "polkadot",
     paraId: 1000,
@@ -115,8 +139,8 @@ export const CHAIN_SPECS: Record<string, ChainSpec> = {
     ],
   },
 
-  "kusama-asset-hub": {
-    id: "kusama-asset-hub",
+  "assethub-kusama": {
+    id: "assethub-kusama",
     name: "Kusama Asset Hub",
     relayChain: "kusama",
     paraId: 1000,
@@ -127,6 +151,27 @@ export const CHAIN_SPECS: Record<string, ChainSpec> = {
       "/dns/statemine-bootnode.radiumblock.com/tcp/30333/p2p/12D3KooWNpshjuWVnxnFLCqMVZaS3xBMFhFiMGgNLvhV4x2pC7qR",
       "/dns/boot.stake.plus/tcp/32333/p2p/12D3KooWK8fjVoSvMq5copQYMsdYreSGPGgcMbGMgbMDPfpf3sm7",
       "/dns/ksm-asset-hub14.rotko.net/tcp/33524/p2p/12D3KooWBSZH8gWXdBMGJcQ7u1gg3FEhT2CJQ6yj2pGVCPVjfW5Y",
+    ],
+  },
+
+  // Paseo Asset Hub (aka "assethub-paseo")
+  // Genesis hash verified via public RPC chain_getBlockHash(0): wss://asset-hub-paseo.ibp.network
+  "assethub-paseo": {
+    id: "assethub-paseo",
+    name: "Paseo Asset Hub",
+    relayChain: "paseo",
+    paraId: 1000,
+    // chain spec exposes null protocolId; keep a stable legacy fallback label for diagnostics
+    protocolId: "pas-asset-hub",
+    genesisHash: "0xd6eec26135305a8ad257a20d003357284c8aa03d0bdb2b357ab0a22371e11ef2",
+    properties: { tokenSymbol: "PAS", tokenDecimals: 10, ss58Format: 0 },
+    bootNodes: [
+      "/dns/asset-hub-paseo-boot-ng.dwellir.com/tcp/30357/p2p/12D3KooWGoC9CdpY8T5bgf6PqKgry2DjCxaqQS7R9WdQ8rVMeEMg",
+      "/dns/boot-node.helikon.io/tcp/10120/p2p/12D3KooWKrg6Qb2HhTc3onfkgsNbRU72RjNDm96Xh2E7sWso5LZT",
+      "/dns/boot.metaspan.io/tcp/36092/p2p/12D3KooWHdtFsjicVWecmiRrc8XLc3A6iLLKKfUwjZXu5mtg1k3w",
+      "/dns/assethub-paseo-bootnode.radiumblock.com/tcp/30333/p2p/12D3KooWP8aNgAjkYzH1QuwLjYyNqfpWkJkFRgdtUuey9KzEJciq",
+      "/dns/asset-hub-paseo.boot.rotko.net/tcp/34011/p2p/12D3KooWLzC336hvwY7Vyjdwc8VMMMyqnwph1UXMoi1LEbw8RiHj",
+      "/dns/asset-hub-paseo-bootnode.turboflakes.io/tcp/30330/p2p/12D3KooWJzfVkdDnKfn2hQ1c3ysrbmReTjVKrEBHkdwgZThbB1BM",
     ],
   },
 };

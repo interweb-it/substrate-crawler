@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, primaryKey } from "drizzle-orm/sqlite-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -10,6 +10,11 @@ export interface PeerAddress {
   port?: number;
   transport?: string; // tcp, ws, wss, quic
   family?: 4 | 6;
+  /** Incremented when a crawl or manual dial fails to this multiaddr for this peer. */
+  connectionErrorCount?: number;
+  lastConnectionErrorAt?: string;
+  /** Set when an outbound connection succeeds via this multiaddr. */
+  lastConnectionOkAt?: string;
 }
 
 // IP geo/org info sub-record (stored as JSON text)
@@ -129,3 +134,43 @@ export const dialTests = sqliteTable("dial_tests", {
 export const insertDialTestSchema = createInsertSchema(dialTests).omit({ id: true });
 export type InsertDialTest = z.infer<typeof insertDialTestSchema>;
 export type DialTest = typeof dialTests.$inferSelect;
+
+/** Directed DHT observation: responder `from_peer_id` returned `to_peer_id` in FIND_NODE closer set */
+export const peerDhtEdges = sqliteTable(
+  "peer_dht_edges",
+  {
+    chainId: text("chain_id").notNull(),
+    fromPeerId: text("from_peer_id").notNull(),
+    toPeerId: text("to_peer_id").notNull(),
+    lastSeen: text("last_seen").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.chainId, t.fromPeerId, t.toPeerId] }),
+  }),
+);
+
+export type PeerDhtEdge = typeof peerDhtEdges.$inferSelect;
+
+/** Provenance for a multiaddr seen for `subjectPeerId`. */
+export const addressObservationSources = [
+  "discovery",
+  "identify",
+  "dht_final_peer",
+  "dht_peer_response",
+  "manual_dial",
+] as const;
+export type AddressObservationSource = (typeof addressObservationSources)[number];
+
+export const peerAddressObservations = sqliteTable("peer_address_observations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  chainId: text("chain_id").notNull(),
+  subjectPeerId: text("subject_peer_id").notNull(),
+  multiaddr: text("multiaddr").notNull(),
+  sourceType: text("source_type").notNull(),
+  sourcePeerId: text("source_peer_id"),
+  validMultiaddr: integer("valid_multiaddr", { mode: "boolean" }).notNull().default(true),
+  crawlJobId: integer("crawl_job_id"),
+  observedAt: text("observed_at").notNull(),
+});
+
+export type PeerAddressObservation = typeof peerAddressObservations.$inferSelect;

@@ -1,30 +1,36 @@
-// WebSocket connection manager for real-time crawler events
+// WebSocket connection manager — bidirectional messages with substrate-crawler server
 
-type WSEventHandler = (evt: any) => void;
+import type { ClientWsMessage } from "@shared/ws-protocol";
+import { getWsUrl } from "./apiOrigin";
+
+type WSEventHandler = (evt: Record<string, unknown> & { type: string }) => void;
 
 class WSManager {
   private ws: WebSocket | null = null;
-  private handlers: Set<WSEventHandler> = new Set();
+  private handlers = new Set<WSEventHandler>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = 1000;
   private url: string;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
-    // When running via the Perplexity proxy (deployed), the WS path
-    // must be rewritten through the same port-proxy as the API.
-    // __PORT_5000__ is substituted at deploy time with the proxy base URL.
-    const proxyBase = "__PORT_5000__";
-    if (!proxyBase.startsWith("__")) {
-      // Deployed: convert the HTTP proxy URL to a WSS URL
-      // e.g. https://sites.pplx.app/proxy/port/5000 -> wss://sites.pplx.app/proxy/port/5000/ws
-      this.url = proxyBase.replace(/^https?:\/\//, (m) =>
-        m.startsWith("https") ? "wss://" : "ws://"
-      ) + "/ws";
-    } else {
-      // Local dev: connect directly
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      this.url = `${proto}//${window.location.host}/ws`;
+    this.url = getWsUrl();
+  }
+
+  /** Send a protocol message to the server (no-op if not connected). */
+  send(message: ClientWsMessage): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
     }
+  }
+
+  /** Ask server for a full state snapshot (stats, telemetry, running jobs). */
+  requestSync(): boolean {
+    return this.send({ type: "sync" });
   }
 
   connect() {
@@ -36,16 +42,24 @@ class WSManager {
       this.ws.onopen = () => {
         this.reconnectDelay = 1000;
         this.emit({ type: "ws:connected" });
+        this.requestSync();
+        this.startHeartbeat();
       };
 
       this.ws.onmessage = (msg) => {
         try {
-          const data = JSON.parse(msg.data);
+          const data = JSON.parse(msg.data) as Record<string, unknown> & { type: string };
+          if (data.type === "error" && typeof data.message === "string") {
+            this.emit({ type: "ws:server-error", message: data.message, serverTime: data.serverTime });
+          }
           this.emit(data);
-        } catch {}
+        } catch {
+          /* ignore */
+        }
       };
 
       this.ws.onclose = () => {
+        this.stopHeartbeat();
         this.emit({ type: "ws:disconnected" });
         this.scheduleReconnect();
       };
@@ -53,7 +67,23 @@ class WSManager {
       this.ws.onerror = () => {
         this.ws?.close();
       };
-    } catch {}
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private startHeartbeat() {
+    this.stopHeartbeat();
+    this.pingTimer = setInterval(() => {
+      this.send({ type: "ping", id: `c-${Date.now()}` });
+    }, 45000);
+  }
+
+  private stopHeartbeat() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
   }
 
   private scheduleReconnect() {
@@ -65,18 +95,22 @@ class WSManager {
   }
 
   disconnect() {
+    this.stopHeartbeat();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.ws?.close();
     this.ws = null;
   }
 
-  private emit(data: any) {
+  private emit(data: Record<string, unknown> & { type: string }) {
     this.handlers.forEach((h) => h(data));
   }
 
   subscribe(handler: WSEventHandler) {
     this.handlers.add(handler);
-    return () => this.handlers.delete(handler);
+    return () => {
+      this.handlers.delete(handler);
+    };
   }
 
   isConnected() {

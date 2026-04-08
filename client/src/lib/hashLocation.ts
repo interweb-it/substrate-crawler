@@ -30,24 +30,38 @@ export function getHashParam(key: string): string {
 }
 
 /** Read all persisted filter params from the hash. */
-export function readHashFilters(): { search: string; chain: string; sort: string; dir: string } {
+export function readHashFilters(): {
+  search: string;
+  chain: string;
+  sort: string;
+  dir: string;
+  hasTelemetry: boolean;
+} {
   const p = new URLSearchParams(getHashSearch());
   return {
     search: p.get("q") ?? "",
-    chain:  p.get("chain") ?? "active",
-    sort:   p.get("sort") ?? "lastSeen",
-    dir:    p.get("dir") ?? "desc",
+    chain: p.get("chain") ?? "active",
+    sort: p.get("sort") ?? "lastSeen",
+    dir: p.get("dir") ?? "desc",
+    hasTelemetry: p.get("tel") === "1",
   };
 }
 
 /** Write filter params into the hash without changing the path. */
-export function writeHashFilters(search: string, chain: string, sort: string, dir: string): void {
+export function writeHashFilters(
+  search: string,
+  chain: string,
+  sort: string,
+  dir: string,
+  hasTelemetry: boolean,
+): void {
   const path = getHashPath();
   const p = new URLSearchParams();
   if (search) p.set("q", search);
   if (chain && chain !== "active") p.set("chain", chain);
   if (sort && sort !== "lastSeen") p.set("sort", sort);
   if (dir && dir !== "desc") p.set("dir", dir);
+  if (hasTelemetry) p.set("tel", "1");
   const qs = p.toString();
   const newHash = qs ? `#${path}?${qs}` : `#${path}`;
   // Replace without pushing history entry

@@ -8,7 +8,7 @@ It combines a **libp2p crawler** (identifies peers via Kademlia DHT + identify p
 
 ## Features
 
-- **Multi-network support** — Polkadot, Kusama, Paseo, Asset Hub Polkadot, Asset Hub Kusama
+- **Multi-network support** — Polkadot, Kusama, Paseo, Asset Hub Polkadot, Asset Hub Kusama, Asset Hub Paseo
 - **P2P crawler** — libp2p Kademlia DHT discovery + identify protocol; stores all known addresses, protocols, agent version, latency
 - **Telemetry listener** — real-time WebSocket feed; upserts node name, validator address, best block, peer count, OS, CPU, system info
 - **Persistent SQLite database** — peers survive restarts; tracks `firstSeen`, `lastDialed`, `lastSeen`
@@ -156,8 +156,9 @@ WebSocket endpoint: `ws://localhost:5000` — emits `peer:discovered`, `peer:ide
 | Polkadot | `polkadot` | Relay chain |
 | Kusama | `kusama` | Relay chain |
 | Paseo Testnet | `paseo` | Relay chain (testnet) |
-| Asset Hub Polkadot | `asset-hub-polkadot` | Parachain |
-| Asset Hub Kusama | `asset-hub-kusama` | Parachain |
+| Asset Hub Polkadot | `assethub-polkadot` | Parachain |
+| Asset Hub Kusama | `assethub-kusama` | Parachain |
+| Asset Hub Paseo | `assethub-paseo` | Parachain (testnet) |
 
 Switch networks using the dropdown in the toolbar. Only one network is crawled / telemetry-subscribed at a time.
 

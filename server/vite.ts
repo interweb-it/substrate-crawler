@@ -1,4 +1,4 @@
-import { type Express } from "express";
+import { type Express, type Request } from "express";
 import { createServer as createViteServer, createLogger } from "vite";
 import { type Server } from "http";
 import viteConfig from "../vite.config";
@@ -9,9 +9,15 @@ import { nanoid } from "nanoid";
 const viteLogger = createLogger();
 
 export async function setupVite(server: Server, app: Express) {
+  const port = parseInt(process.env.PORT || "5000", 10);
   const serverOptions = {
     middlewareMode: true,
-    hmr: { server, path: "/vite-hmr" },
+    hmr: {
+      server,
+      path: "/vite-hmr",
+      // Browser loads the app on this port (Express); avoid falling back to Vite’s default 5173
+      clientPort: port,
+    },
     allowedHosts: true as const,
   };
 
@@ -29,9 +35,28 @@ export async function setupVite(server: Server, app: Express) {
     appType: "custom",
   });
 
-  app.use(vite.middlewares);
+  /** Stable pathname for routing checks (req.path is wrong inside some `app.use("/{*path}")` handlers in Express 5). */
+  function pathnameOnly(req: Request): string {
+    try {
+      return new URL(req.originalUrl || "/", "http://localhost").pathname;
+    } catch {
+      return req.path ?? "";
+    }
+  }
+
+  app.use((req, res, next) => {
+    const p = pathnameOnly(req);
+    if (p === "/api" || p.startsWith("/api/")) {
+      return next();
+    }
+    return vite.middlewares(req, res, next);
+  });
 
   app.use("/{*path}", async (req, res, next) => {
+    const p = pathnameOnly(req);
+    if (p === "/api" || p.startsWith("/api/")) {
+      return res.status(404).json({ error: "Not found", path: req.originalUrl });
+    }
     const url = req.originalUrl;
 
     try {
