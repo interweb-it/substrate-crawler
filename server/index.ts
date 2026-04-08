@@ -10,6 +10,23 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 
+// Prevent unhandled WebSocket/TCP errors from crashing the process.
+// The libp2p WebSocket transport emits ECONNRESET / ETIMEDOUT on broken
+// connections which propagate as uncaught exceptions if not handled.
+process.on("uncaughtException", (err: any) => {
+  const msg = err?.message ?? "";
+  if (
+    msg.includes("ECONNRESET") ||
+    msg.includes("ETIMEDOUT") ||
+    msg.includes("EPIPE") ||
+    msg.includes("socket hang up")
+  ) {
+    // Expected during libp2p crawl — ignore
+    return;
+  }
+  console.error("Uncaught exception:", err);
+});
+
 const app = express();
 const httpServer = createServer(app);
 
